@@ -224,6 +224,8 @@ a.link{color:var(--accent);cursor:pointer;text-decoration:underline}
     <label>Driver phone<input id="f_phone" list="dlPhone" inputmode="tel"></label>
     <label>Assistant<input id="f_assistant" list="dlAsst"></label>
     <label class="w3">Status note / reason <span class="mut">— goes on the WhatsApp update and the report</span><input id="f_statusNote" placeholder="e.g. Waiting at port gate · Cancelled: container not released · Breakdown at Berger"></label>
+    <label>Idling time (hours)<input id="f_idleH" inputmode="decimal" placeholder="e.g. 8" autocomplete="off"></label>
+    <label class="w3">Reason for delay <span class="mut">— shows on the trip report and WhatsApp update</span><input id="f_delayWhy" list="dlDelay" placeholder="e.g. Went to Ibafo for diesel · Delayed approval for diesel"></label><datalist id="dlDelay"></datalist>
   </div>
   <div class="sect">Odometer (km)</div>
   <div class="g">
@@ -332,6 +334,15 @@ const P=t=>sumKeys(t.planned,KEYS),A=t=>sumKeys(t.actual,KEYS);
 const V=t=>{const a=A(t),p=P(t);return a==null||p==null?null:a-p};
 const KM=t=>{const a=typeof t.odoStart==='number'?t.odoStart:null,b=typeof t.odoEnd==='number'?t.odoEnd:null;return a!=null&&b!=null&&b>=a?b-a:null};
 const NK=n=>n==null?'':Math.round(n).toLocaleString('en-NG')+' km';
+/* idling time + reason for delay are kept inside statusNote as "Idling 8 h – reason" so the Google script and trip report need no change */
+const IDRX=/\s*(?:·\s*)?Idling\s+(\d+(?:\.\d+)?)\s*h\b(?:\s*[–-]\s*(.*))?$/i;
+function idleOf(t){const s=(t&&t.statusNote)||'';let m=s.match(IDRX);
+  if(m)return{h:+m[1],why:(m[2]||'').trim(),rest:s.replace(IDRX,'').replace(/[\s·]+$/,'').trim()};
+  m=s.match(/(\d+(?:\.\d+)?)\s*(?:h|hrs?|hours?)\s*(?:of\s*)?(?:idl\w*(?:\s*time)?|down\s*time)/i);
+  if(m){const why=s.replace(m[0],'').replace(/^[\s–\-·:,(]+|[\s–\-·:,)]+$/g,'').trim();return{h:+m[1],why,rest:''}}
+  return{h:null,why:'',rest:s}}
+const IDLE=t=>idleOf(t).h;
+const NH=n=>n?(Math.round(n*10)/10).toLocaleString('en-NG')+' h':'';
 const perKm=(cost,km)=>km>0&&cost?N(cost/km)+'/km':'';
 function lastOdo(truck,exceptId){const p=String(truck||'').toUpperCase().replace(/\s+/g,'');let best=null;
   S.trips.forEach(t=>{if(t.id===exceptId||t.status==='Cancelled'||String(t.truck||'').toUpperCase().replace(/\s+/g,'')!==p)return;
@@ -406,6 +417,7 @@ const tripCols=[
   {k:'driver',h:'Driver'},
   {k:'assistant',h:'Assistant'},
   {k:'km',h:'Km',n:1,v:KM,f:t=>KM(t)==null?(t.status==='Completed'&&typeof t.odoStart!=='number'&&typeof t.odoEnd!=='number'?'<span class="mut">—</span>':''):Math.round(KM(t)).toLocaleString('en-NG')},
+  {k:'idle',h:'Idling',n:1,v:IDLE,f:t=>{const o=idleOf(t);return o.h?`<span title="${esc(o.why)}">${NH(o.h)}</span>`:''},x:t=>IDLE(t)??''},
   {k:'p',h:'Planned',n:1,v:P,f:t=>N(P(t))},
   {k:'a',h:'Actual',n:1,v:A,f:t=>A(t)==null&&t.status==='Completed'?'<span class="tag">missing</span>':N(A(t))},
   {k:'d',h:'Over / (under)',n:1,v:V,f:t=>vcell(V(t))}];
@@ -416,16 +428,16 @@ TS.render=function(){
   let rows=S.trips.filter(t=>(useDates?((!fr||t.date>=fr)&&(!to||t.date<=to)):inPer(t))&&(!st||t.status===st)&&(!ty||(ty==='-'?!typeOf(t):typeOf(t)===ty))&&(!rt||t.routeName===rt)&&(!tk||t.truck===tk)&&
     (!fl||(fl==='over'?(V(t)||0)>0:fl==='noodo'?(t.status==='Completed'&&KM(t)==null):(t.status==='Completed'&&A(t)==null)))&&(!x||[t.container,t.container2,t.booking,t.truck,t.routeName,t.driver,t.assistant,t.notes,t.tripType,t.statusNote].join(' ').toUpperCase().includes(x)));
   TS.rows=table($('tTab'),tripCols,rows,TS,{click:id=>openTrip(S.trips.find(t=>t.id===id)),id:t=>t.id,empty:S.loaded<2&&!S.trips.length?'Loading trips…':'No trips here. Use ＋ Plan a trip to add one.',
-    foot:(c,r)=>c.k==='date'?'Total':c.k==='km'?NK(sumCol(r.filter(t=>t.status!=='Cancelled'),KM)):c.k==='p'?N(sumCol(r.filter(t=>t.status!=='Cancelled'),P)):c.k==='a'?N(sumCol(r.filter(t=>t.status!=='Cancelled'),A)):c.k==='d'?vcell(sumCol(r.filter(t=>t.status==='Completed'),V)):''});
+    foot:(c,r)=>c.k==='date'?'Total':c.k==='km'?NK(sumCol(r.filter(t=>t.status!=='Cancelled'),KM)):c.k==='idle'?NH(sumCol(r.filter(t=>t.status!=='Cancelled'),IDLE)):c.k==='p'?N(sumCol(r.filter(t=>t.status!=='Cancelled'),P)):c.k==='a'?N(sumCol(r.filter(t=>t.status!=='Cancelled'),A)):c.k==='d'?vcell(sumCol(r.filter(t=>t.status==='Completed'),V)):''});
   const live=rows.filter(t=>t.status!=='Cancelled');
   const nImp=live.filter(t=>typeOf(t)==='Import').length,nExp=live.filter(t=>typeOf(t)==='Export').length,nEmp=live.filter(t=>typeOf(t)==='Empty').length;
-  $('tSum').innerHTML=`<b>${rows.length}</b> trips${useDates?'':' · '+mlabel($('per').value)} · ${nImp} import · ${nExp} export · ${nEmp} empty · planned <b>${N(sumCol(live,P))||'₦0'}</b> · actual <b>${N(sumCol(live,A))||'₦0'}</b> · click a row to open it · click a heading to sort`;
+  $('tSum').innerHTML=`<b>${rows.length}</b> trips${useDates?'':' · '+mlabel($('per').value)} · ${nImp} import · ${nExp} export · ${nEmp} empty ${sumCol(live,IDLE)?' · idling <b>'+NH(sumCol(live,IDLE))+'</b>':''} · planned <b>${N(sumCol(live,P))||'₦0'}</b> · actual <b>${N(sumCol(live,A))||'₦0'}</b> · click a row to open it · click a heading to sort`;
 };
 function clrTrips(){['tSt','tTy','tRt','tTk','tFrom','tTo','tFl','tTx'].forEach(id=>$(id).value='')}
 ['tSt','tTy','tRt','tTk','tFrom','tTo','tFl'].forEach(id=>$(id).onchange=TS.render);$('tTx').oninput=TS.render;
 $('tClr').onclick=()=>{clrTrips();TS.render()};
 $('tCsv').onclick=()=>{const cols=[...tripCols.slice(0,9),{k:'size',h:'Size'},...COSTS.map(([k,l])=>({k:'p_'+k,h:'Planned '+l,x:t=>t.planned?.[k]??''})),{k:'p',h:'Planned total',x:t=>P(t)??''},
-  ...COSTS.map(([k,l])=>({k:'a_'+k,h:'Actual '+l,x:t=>t.actual?.[k]??''})),{k:'a',h:'Actual total',x:t=>A(t)??''},{k:'d',h:'Over / (under)',x:t=>V(t)??''},{k:'odoStart',h:'Odometer start'},{k:'odoEnd',h:'Odometer end'},{k:'km',h:'Km',x:t=>KM(t)??''},{k:'otherDesc',h:'Other expense'},{k:'notes',h:'Notes'}];
+  ...COSTS.map(([k,l])=>({k:'a_'+k,h:'Actual '+l,x:t=>t.actual?.[k]??''})),{k:'a',h:'Actual total',x:t=>A(t)??''},{k:'d',h:'Over / (under)',x:t=>V(t)??''},{k:'odoStart',h:'Odometer start'},{k:'odoEnd',h:'Odometer end'},{k:'km',h:'Km',x:t=>KM(t)??''},{k:'otherDesc',h:'Other expense'},{k:'notes',h:'Notes'},{k:'idleH',h:'Idling (hours)',x:t=>IDLE(t)??''},{k:'delayWhy',h:'Reason for delay',x:t=>idleOf(t).why}];
   saveCsv('fleet_trips_'+($('per').value||'all')+'.csv',cols.map(c=>c.k==='status'?{...c,x:t=>t.status}:c),TS.rows)};
 
 /* ---- expenses (one line per expense) ---- */
@@ -558,6 +570,8 @@ function fillTrip(t,dup){
   $('f_route').value=t?.routeId||'';
   $('f_date').value=dup?TODAY:(t?.date||TODAY);$('f_status').value=dup?'Planned':(t?.status||'Planned');$('f_type').value=t?.tripType||'';$('f_move').value=t?.move||'';
   ['truck','container','container2','size','booking','driver','phone','assistant','otherDesc','notes','statusNote'].forEach(f=>$('f_'+f).value=(dup&&['container','container2','booking','notes','otherDesc','statusNote'].includes(f))?'':(t?.[f]||''));c2show();
+  {const io=dup?{h:null,why:'',rest:''}:idleOf(t);$('f_statusNote').value=io.rest;$('f_idleH').value=io.h??'';$('f_delayWhy').value=io.why;
+   $('dlDelay').innerHTML=[...new Set(S.trips.map(x=>idleOf(x).why).filter(Boolean))].map(w=>`<option value="${esc(w)}">`).join('')}
   COSTS.forEach(([k])=>{$('p_'+k).value=t?.planned?.[k]??'';$('a_'+k).value=dup?'':(t?.actual?.[k]??'')});calc();
   $('f_odoStart').value=dup?'':(t?.odoStart??'');$('f_odoEnd').value=dup?'':(t?.odoEnd??'');
   if((dup||!t)&&$('f_truck').value)prefillOdo();calcOdo();
@@ -586,11 +600,13 @@ function tripDoc(){if(!needDb())return null;
   {const a=num($('f_odoStart').value),b=num($('f_odoEnd').value);if(a!=null&&b!=null&&b<a){toast('End odometer reading is lower than the start — please fix it');return null}}
   const now=new Date().toISOString();
   const doc={date:$('f_date').value,status:$('f_status').value,tripType:$('f_type').value,move:$('f_move').value,routeId:r?.id||'',routeName:r?.name||(S.eTrip&&!$('f_route').value?'':(S.eTrip?.routeName||'')),
-    truck:$('f_truck').value.trim().toUpperCase().replace(/\s+/g,' '),container:$('f_container').value.trim().toUpperCase().replace(/\s+/g,''),container2:$('f_size').value==="2x20'"?$('f_container2').value.trim().toUpperCase().replace(/\s+/g,''):'',size:$('f_size').value,statusNote:$('f_statusNote').value.trim(),
+    truck:$('f_truck').value.trim().toUpperCase().replace(/\s+/g,' '),container:$('f_container').value.trim().toUpperCase().replace(/\s+/g,''),container2:$('f_size').value==="2x20'"?$('f_container2').value.trim().toUpperCase().replace(/\s+/g,''):'',size:$('f_size').value,statusNote:noteWithIdle(),
     booking:$('f_booking').value.trim(),driver:$('f_driver').value.trim(),phone:$('f_phone').value.trim(),assistant:$('f_assistant').value.trim(),
     otherDesc:$('f_otherDesc').value.trim(),notes:$('f_notes').value.trim(),odoStart:num($('f_odoStart').value),odoEnd:num($('f_odoEnd').value),planned:pl,actual:ac,updatedAt:now,createdAt:S.eTrip?.createdAt||now};
   const id=S.eTrip?.id||('T'+Date.now().toString(36)+Math.random().toString(36).slice(2,6));
   return {id,...doc}}
+function noteWithIdle(){const n=$('f_statusNote').value.trim(),h=num($('f_idleH').value),w=$('f_delayWhy').value.trim();
+  const id=h!=null&&h>0?`Idling ${h} h${w?' – '+w:''}`:(w?`Delay – ${w}`:'');return [n,id].filter(Boolean).join(' · ')}
 async function commitTrip(d,msg){$('ftSave').disabled=$('ftSaveWa').disabled=true;
   try{await store.save('Trip',d);$('mTrip').classList.remove('show');toast(msg||'Trip saved')}catch(e){saveErr(e)}finally{$('ftSave').disabled=$('ftSaveWa').disabled=!S.canWrite}}
 $('ftSave').onclick=()=>{const d=tripDoc();if(d)commitTrip(d)};
@@ -687,6 +703,7 @@ function tripMsg(){const v=id=>$(id).value.trim(),r=S.routes.find(x=>x.id===$('f
   if(a!=null&&b!=null&&b>=a)L.push(`*Distance:* ${(b-a).toLocaleString('en-NG')} km (odometer ${a.toLocaleString('en-NG')} → ${b.toLocaleString('en-NG')})`);
   else if(a!=null)L.push(`*Odometer out:* ${a.toLocaleString('en-NG')} km`);
   if(v('f_statusNote'))L.push(`*${st==='Cancelled'?'Reason':'Note'}:* ${v('f_statusNote')}`);
+  {const h=num(v('f_idleH'));if(h)L.push(`*Idling time:* ${h} hour${h===1?'':'s'}`);if(v('f_delayWhy'))L.push(`*Reason for delay:* ${v('f_delayWhy')}`)}
   return L.join('\n')}
 async function copyText(s){try{await navigator.clipboard.writeText(s);return true}catch(e){const t=document.createElement('textarea');t.value=s;t.style.position='fixed';t.style.opacity='0';document.body.appendChild(t);t.select();let ok=false;try{ok=document.execCommand('copy')}catch(_){}t.remove();return ok}}
 $('ftCopy').onclick=async()=>{toast(await copyText(tripMsg())?'Trip update copied — paste it in the group':'Could not copy on this device')};
