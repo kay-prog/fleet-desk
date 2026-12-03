@@ -118,7 +118,7 @@ a.link{color:var(--accent);cursor:pointer;text-decoration:underline}
 </header>
 <main>
   <div id="banner" class="banner" hidden></div>
-  <div class="f" style="margin:4px 0 0"><label>Period<input type="month" id="per"></label><label>&nbsp;<button class="btn" id="perAll">All time</button></label></div>
+  <div class="f" style="margin:4px 0 0"><label>Lease month <span class="mut">(15th – 14th · pick the start month)</span><input type="month" id="per"></label><label>&nbsp;<button class="btn" id="perAll">All time</button></label></div>
   <div class="cards" id="cards"></div>
   <div class="find"><input id="q" type="search" placeholder="Find anything: truck, driver, phone, container, booking, route or assistant…" autocomplete="off"></div>
   <nav role="tablist">
@@ -327,7 +327,13 @@ const iso=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+Stri
 const TODAY=iso(new Date());
 const fmt=d=>d&&/^\d{4}-\d\d-\d\d$/.test(d)?d.slice(8,10)+'/'+d.slice(5,7)+'/'+d.slice(0,4):(d||'');
 const MN=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
-const mlabel=m=>m?MN[+m.slice(5,7)-1]+' '+m.slice(0,4):'All time';
+/* Lease month: runs from the 15th to the 14th of the next month (lease started 15 Nov 2026).
+   A period is keyed by the month it starts in: "2026-11" = 15 Nov – 14 Dec 2026. */
+const LEASE_DAY=15;
+const ymAdd=(m,n)=>{const d=new Date(+m.slice(0,4),+m.slice(5,7)-1+n,1);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')};
+const perKey=d=>{d=String(d||'');if(!/^\d{4}-\d\d-\d\d/.test(d))return '';return +d.slice(8,10)>=LEASE_DAY?d.slice(0,7):ymAdd(d.slice(0,7),-1)};
+const perRange=m=>({fr:m+'-'+String(LEASE_DAY).padStart(2,'0'),to:ymAdd(m,1)+'-'+String(LEASE_DAY-1).padStart(2,'0')});
+const mlabel=m=>{if(!m)return 'All time';const e=ymAdd(m,1);return LEASE_DAY+' '+MN[+m.slice(5,7)-1]+' – '+(LEASE_DAY-1)+' '+MN[+e.slice(5,7)-1]+' '+e.slice(0,4)};
 const sumKeys=(o,keys)=>{if(!o)return null;let t=0,a=false;keys.forEach(k=>{if(typeof o[k]==='number'){t+=o[k];a=true}});return a?t:null};
 const KEYS=COSTS.map(c=>c[0]);
 const P=t=>sumKeys(t.planned,KEYS),A=t=>sumKeys(t.actual,KEYS);
@@ -355,10 +361,10 @@ function banner(m){$('banner').textContent=m||'';$('banner').hidden=!m}
 function status(txt,cls){$('upd').innerHTML=`<span class="dot ${cls||''}"></span>${txt}`}
 
 /* ---- period & tabs ---- */
-$('per').value=TODAY.slice(0,7);
+$('per').value=perKey(TODAY);
 $('perAll').onclick=()=>{$('per').value='';renderAll()};
 $('per').onchange=renderAll;
-const inPer=t=>{const m=$('per').value;return !m||(t.date||'').startsWith(m)};
+const inPer=t=>{const m=$('per').value;return !m||perKey(t.date)===m};
 const tabs=[...document.querySelectorAll('nav button')];
 function show(t){tabs.forEach(b=>b.setAttribute('aria-selected',b.dataset.t===t));['find','trips','exp','ana','fleet','routes','how'].forEach(x=>$('t-'+x).hidden=x!==t);try{localStorage.setItem('fd-tab',t)}catch(e){}}
 tabs.forEach(b=>b.onclick=()=>show(b.dataset.t));
@@ -468,10 +474,10 @@ function renderAna(){
   const tr=Object.values(tm).map(o=>({...o,avg:o.c?o.a/o.c:null}));
   AT.render=()=>table($('aTruck'),[{k:'t',h:'Truck',cls:'cn'},{k:'n',h:'Trips',n:1},{k:'c',h:'Completed',n:1},{k:'a',h:'Actual spend',n:1,f:o=>N(o.a)},{k:'avg',h:'Avg per completed trip',n:1,f:o=>N(o.avg)},{k:'km',h:'Km',n:1,f:o=>o.km?Math.round(o.km).toLocaleString('en-NG'):''},{k:'cpk',h:'Cost per km',n:1,v:o=>o.kc?o.ka/o.kc:null,f:o=>perKm(o.ka,o.kc)},{k:'last',h:'Last trip',f:o=>fmt(o.last)}],tr,AT,{empty:'No trips in this period.',
     foot:(c,r)=>c.k==='t'?'Total':c.k==='n'?sumCol(r,o=>o.n):c.k==='c'?sumCol(r,o=>o.c):c.k==='a'?N(sumCol(r,o=>o.a)):c.k==='km'?Math.round(sumCol(r,o=>o.km)).toLocaleString('en-NG'):''});AT.render();
-  const months=[];const d=new Date();for(let i=0;i<6;i++){const x=new Date(d.getFullYear(),d.getMonth()-i,1);months.push(iso(x).slice(0,7))}
-  const mr=months.map(m=>{const ts=S.trips.filter(t=>(t.date||'').startsWith(m)&&t.status!=='Cancelled'),dn=ts.filter(t=>t.status==='Completed');const p=sumCol(dn,P),a=sumCol(dn,A);
+  const months=[];{const cur=perKey(TODAY);for(let i=0;i<6;i++)months.push(ymAdd(cur,-i))}
+  const mr=months.map(m=>{const ts=S.trips.filter(t=>perKey(t.date)===m&&t.status!=='Cancelled'),dn=ts.filter(t=>t.status==='Completed');const p=sumCol(dn,P),a=sumCol(dn,A);
     return {m,n:ts.length,c:dn.length,spent:sumCol(ts,A),p,a,d:a-p,avg:dn.length?a/dn.length:null}});
-  AM.render=()=>table($('aMonth'),[{k:'m',h:'Month',f:o=>mlabel(o.m),x:o=>mlabel(o.m)},{k:'n',h:'Trips',n:1},{k:'c',h:'Completed',n:1},{k:'spent',h:'Spent',n:1,f:o=>N(o.spent)},{k:'d',h:'Over / (under)',n:1,f:o=>o.c?vcell(o.d):''},{k:'avg',h:'Avg per trip',n:1,f:o=>N(o.avg)}],mr,AM);AM.render();
+  AM.render=()=>table($('aMonth'),[{k:'m',h:'Lease month',f:o=>mlabel(o.m),x:o=>mlabel(o.m)},{k:'n',h:'Trips',n:1},{k:'c',h:'Completed',n:1},{k:'spent',h:'Spent',n:1,f:o=>N(o.spent)},{k:'d',h:'Over / (under)',n:1,f:o=>o.c?vcell(o.d):''},{k:'avg',h:'Avg per trip',n:1,f:o=>N(o.avg)}],mr,AM);AM.render();
 }
 
 /* ---- routes ---- */
@@ -616,7 +622,7 @@ function contsOf(t){return [t.container,t.container2].join(',').split(/[\s,;\/]+
 function sizeOf(t){const c=contsOf(t);if(t.size==="2x20'"||(c.length===2&&t.size==="20'"))return "2 × 20'";return t.size||''}
 function retPeriod(){const fr=$('tFrom').value,to=$('tTo').value;
   if(fr||to)return {fr,to,label:(fr?fmt(fr):'start')+' to '+(to?fmt(to):'today')};
-  const p=$('per').value;return p?{fr:p+'-01',to:p+'-31',label:mlabel(p)}:{fr:'',to:'',label:'All time'}}
+  const p=$('per').value;return p?{...perRange(p),label:mlabel(p)}:{fr:'',to:'',label:'All time'}}
 function retData(){const pr=retPeriod();
   const trips=(TS.rows||[]).filter(t=>t.status!=='Cancelled'||A(t)!=null).slice().sort((a,b)=>(a.date||'').localeCompare(b.date||''));
   const lines=trips.map(t=>{const a=A(t),p=P(t);return {t,exp:a!=null?a:p,planned:a==null&&p!=null,
